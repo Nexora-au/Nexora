@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NEXORA.ai prøveversion</title>
+<meta name="claude:search" content="En dansk AI-chat, hvor man kan stille spørgsmål, få hjælp til at skrive og planlægge. Enkel chatside, prøveversion af NEXORA.ai.">
+<style>
+:root{color-scheme:light;--bg:#f7f9fc;--fg:#14213d;--card:#fff;--accent:#2746d8;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0e1528;--fg:#eef1fa;--card:#1a2442;--accent:#4a68f0}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0e1528;--fg:#eef1fa;--card:#1a2442;--accent:#4a68f0}
+*{box-sizing:border-box}html,body{height:100%;margin:0}body{background:var(--bg);color:var(--fg);font:16px/1.55 system-ui,sans-serif}
+main{max-width:760px;height:100%;margin:auto;display:flex;flex-direction:column;padding:16px}
+header{display:flex;justify-content:space-between;align-items:center}
+#log{flex:1;overflow-y:auto}h1{margin-top:16vh;font-size:clamp(1.8rem,6vw,2.6rem);line-height:1.2}
+#log p{white-space:pre-wrap;overflow-wrap:anywhere}.user{background:var(--card);padding:10px 14px;border-radius:14px;margin-left:15%}
+form{display:flex;gap:8px}textarea{flex:1;min-width:0;font:inherit;padding:12px;border-radius:12px;border:1px solid #8893ad;background:var(--card);color:var(--fg)}
+button{font:inherit;padding:10px 16px;border:0;border-radius:12px;background:var(--accent);color:#fff;cursor:pointer}button:disabled{opacity:.5}
+#chat{flex:1;min-height:0;display:flex;flex-direction:column}[hidden]{display:none!important}
+nav{display:flex;gap:4px;overflow-x:auto;padding:10px 0;flex:none}nav button{background:none;color:var(--fg);padding:6px 12px}nav button[aria-current]{background:var(--card);font-weight:600}
+.view{flex:1;overflow-y:auto}.item{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 0;border-bottom:1px solid #8893ad55}
+.view textarea{width:100%}select{font:inherit;padding:8px;background:var(--card);color:var(--fg)}
+</style>
+</head>
+<body>
+<main>
+<header><strong>NEXORA.ai</strong><button id="ny" type="button">Ny samtale</button></header>
+<nav><button data-v="chat" aria-current="page">Chat</button><button data-v="tools">Værktøjer</button><button data-v="work">Arbejdsområde</button><button data-v="price">Priser</button><button data-v="set">Indstillinger</button></nav>
+<section class="view" id="tools" hidden><h2>Værktøjer</h2></section>
+<section class="view" id="work" hidden><h2>Dit AI-arbejdsområde</h2><p>Gem dine egne prompts, og brug dem igen. De gemmes kun i denne browser.</p><textarea id="prompt" rows="3" aria-label="Ny prompt" placeholder="Skriv en prompt"></textarea><button id="addPrompt">Gem prompt</button><div id="prompts"></div></section>
+<section class="view" id="price" hidden><h2>Priser</h2><div class="item"><span><b>NEXORA Pro</b><br>99 kr. om måneden</span><button disabled>Kan ikke købes endnu</button></div><div class="item"><span><b>NEXORA Premium</b><br>155 kr. om måneden</span><button disabled>Kan ikke købes endnu</button></div></section>
+<section class="view" id="set" hidden><h2>Indstillinger</h2><p><label>Svarsprog <select id="lang"><option>dansk</option><option>norsk</option><option>svensk</option><option>engelsk</option><option>tysk</option><option>fransk</option><option>spansk</option></select></label></p><p><label><input type="checkbox" id="memOn"> Brug hukommelse</label></p><textarea id="mem" rows="5" maxlength="1000" aria-label="Hukommelse" placeholder="Det, NEXORA skal huske om dig. Skriv ikke følsomme oplysninger."></textarea></section>
+<div id="chat">
+<div id="log" aria-live="polite"></div>
+<p id="note" role="status"></p>
+<form id="form"><textarea id="text" rows="2" maxlength="4000" aria-label="Besked" placeholder="Spørg om hvad som helst"></textarea><button id="send">Send</button></form>
+</div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let chat = [], busy = false;
+try { chat = JSON.parse(localStorage.getItem('chat')) || []; } catch {}
+const save = () => { try { localStorage.setItem('chat', JSON.stringify(chat.slice(-30))); } catch {} };
+function add(tag, text, cls) {
+  const el = document.createElement(tag); el.textContent = text; if (cls) el.className = cls;
+  $('log').append(el); $('log').scrollTop = $('log').scrollHeight; return el;
+}
+function render() {
+  $('log').textContent = '';
+  if (!chat.length) { const h = new Date().getHours(); add('h1', (h < 10 ? 'Godmorgen' : h < 18 ? 'Goddag' : 'Godaften') + '. Hvad skal vi skabe i dag?'); }
+  chat.forEach(m => add('p', m.content, m.role));
+}
+render();
+const ready = window.claude ? claude.use('sample') : Promise.resolve(null);
+$('ny').onclick = () => { if (busy) return; chat = []; save(); render(); $('note').textContent = ''; };
+$('text').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('form').requestSubmit(); } };
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const content = $('text').value.trim();
+  if (!content || busy) return;
+  busy = true; $('send').disabled = true; $('note').textContent = '';
+  if (!chat.length) $('log').textContent = '';
+  add('p', content, 'user');
+  const out = add('p', 'Tænker…');
+  try {
+    const sample = await ready;
+    if (!sample) throw new Error('AI er ikke tilgængelig her. Åbn siden på claude.ai.');
+    const history = chat.slice(-12);
+    const first = 'Du er NEXORA, en hjælpsom assistent. Svar på ' + $('lang').value + ', medmindre brugeren beder om andet.' + ($('memOn').checked && $('mem').value ? ' Brugeren har bedt dig huske: ' + $('mem').value : '') + '\n\n';
+    const input = [...history, { role: 'user', content }].map((m, i) => i ? m : { role: m.role, content: first + m.content });
+    const res = await sample(input, { cache: false, onText: ({ text }) => { out.textContent = text; } });
+    out.textContent = res.text;
+    chat.push({ role: 'user', content }, { role: 'assistant', content: res.text });
+    save(); $('text').value = '';
+  } catch (err) {
+    render();
+    $('note').textContent = err.code === 'rate_limited' ? 'Du har nået grænsen for nu. Prøv igen senere.' : err.code ? 'Beskeden blev ikke sendt. Prøv igen.' : err.message;
+  }
+  busy = false; $('send').disabled = false;
+};
+function show(v) {
+  ['chat','tools','work','price','set'].forEach(id => $(id).hidden = id !== v);
+  document.querySelectorAll('nav button').forEach(b => b.dataset.v === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+}
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.v));
+$('ny').addEventListener('click', () => show('chat'));
+function use(text) { show('chat'); $('text').value = text; $('text').focus(); }
+function row(parent, label, action, fn) {
+  const d = document.createElement('div'), s = document.createElement('span'), b = document.createElement('button');
+  d.className = 'item'; s.textContent = label; b.textContent = action; b.onclick = fn; b.disabled = !fn;
+  d.append(s, b); $(parent).append(d); return d;
+}
+[['Skrivehjælp','Hjælp mig med at skrive '],['Lektiehjælp','Forklar mig på en enkel måde '],['Planlægning','Hjælp mig med at planlægge '],['Hjemmesideidé','Hjælp mig med at planlægge en hjemmeside om '],['Spilidé','Hjælp mig med at designe et spil om ']].forEach(([n, p]) => row('tools', n, 'Åbn i chat', () => use(p)));
+['Billedgenerator','Videogenerator','Website-, app- og spilbygger','Upload af filer og tale'].forEach(n => row('tools', n, 'Kommer senere'));
+let prompts = [];
+try { prompts = JSON.parse(localStorage.getItem('prompts')) || []; } catch {}
+function drawPrompts() {
+  try { localStorage.setItem('prompts', JSON.stringify(prompts)); } catch {}
+  $('prompts').textContent = '';
+  prompts.forEach((p, i) => {
+    const d = row('prompts', p, 'Brug', () => use(p)), x = document.createElement('button');
+    x.textContent = 'Slet'; x.onclick = () => { prompts.splice(i, 1); drawPrompts(); }; d.append(x);
+  });
+}
+$('addPrompt').onclick = () => { const p = $('prompt').value.trim(); if (p) { prompts.push(p); $('prompt').value = ''; drawPrompts(); } };
+drawPrompts();
+try { const s = JSON.parse(localStorage.getItem('settings')); if (s) { $('lang').value = s.lang; $('memOn').checked = s.on; $('mem').value = s.mem; } } catch {}
+$('set').oninput = () => { try { localStorage.setItem('settings', JSON.stringify({ lang: $('lang').value, on: $('memOn').checked, mem: $('mem').value })); } catch {} };
+</script>
+</body>
+</html>
