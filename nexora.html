@@ -36,8 +36,9 @@ footer{text-align:center;font-size:13px;opacity:.75;padding-top:6px}
 <h3>Priser</h3><p>Pro 99 kr./md. og Premium 155 kr./md. kan ikke købes endnu.</p>
 <p><small>Dine beskeder og idéer sendes til Puter, som leverer AI’en. Skriv ikke private oplysninger.</small></p>
 </div>
+<select id="scene" aria-label="Tegnefilmsscene" hidden><option>i en park</option><option>i en skov</option><option>i rummet, iført rumdragt</option><option>på et slot, i eventyrtøj</option></select>
 <form id="form" class="row"><label class="btn" id="pick" aria-label="Send billede"><span>📷 Billede</span><input id="file" type="file" accept="image/*" hidden></label><textarea id="text" rows="2" aria-label="Besked"></textarea><button id="send">Send</button></form>
-<footer>Ejer: Noah Sole · version 3</footer>
+<footer>Ejer: Noah Sole · version 4</footer>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -52,7 +53,7 @@ function add(tag, text, cls) {
 }
 function setMode(m) {
   if (busy) return;
-  mode = m; $('pick').hidden = m !== 'chat'; clearPhoto();
+  mode = m; $('pick').hidden = m === 'more'; clearPhoto();
   document.querySelectorAll('nav button').forEach(b => b.dataset.m === m ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   $('more').hidden = m !== 'more'; $('out').hidden = $('form').hidden = m === 'more';
   if (m === 'more') return;
@@ -82,12 +83,15 @@ $('file').onchange = async () => {
     const c = document.createElement('canvas'); c.width = img.width * k; c.height = img.height * k;
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
     photo = c.toDataURL('image/jpeg', 0.85); $('pick').firstChild.textContent = '✅ Valgt';
+    const cartoon = mode === 'image' || mode === 'video';
+    $('scene').hidden = !cartoon; $('text').disabled = cartoon;
+    if (cartoon) $('text').value = 'Fotoet laves til en tegnefilm. Vælg scene ovenfor, og tryk Send.';
   } catch { add('p', 'Billedet kunne ikke åbnes. Prøv et andet.'); }
 };
-function clearPhoto() { photo = ''; $('file').value = ''; $('pick').firstChild.textContent = '📷 Billede'; }
+function clearPhoto() { if ($('text').disabled) { $('text').disabled = false; $('text').value = ''; } $('scene').hidden = true; photo = ''; $('file').value = ''; $('pick').firstChild.textContent = '📷 Billede'; }
 $('form').onsubmit = async e => {
   e.preventDefault();
-  const t = $('text').value.trim();
+  const t = $('text').value.trim() || (photo ? 'Brug mit billede.' : '');
   if (!t || busy) return;
   if (!window.puter) { add('p', 'AI’en kunne ikke indlæses. Tjek internettet, og opdater siden.'); return; }
   if (!puter.auth.isSignedIn()) {
@@ -113,13 +117,24 @@ $('form').onsubmit = async e => {
       } else reply = await ask(show, [{ role: 'system', content: rules }, ...next]);
       chat = [...next, { role: 'assistant', content: reply }]; store('chat', chat.slice(-30)); wait.textContent = reply;
     } else if (mode === 'build') {
-      const reply = await ask(x => { wait.textContent = 'Skitserer og bygger… ' + x.length + ' tegn'; }, [{ role: 'system', content: rules + ' Svar KUN med én komplet HTML-fil med CSS og JavaScript indbygget. Den skal virke på mobil med touch.' },
-        { role: 'user', content: code ? 'Ret denne fil: ' + t + '\n\n' + code : t }]);
+      const system = rules + ' Svar KUN med én komplet HTML-fil med CSS og JavaScript indbygget. Den skal virke på mobil med touch.';
+      const task = code ? 'Ret denne fil: ' + t + '\n\n' + code : t;
+      const progress = x => { wait.textContent = 'Skitserer og bygger… ' + x.length + ' tegn'; };
+      const reply = photo
+        ? await ask(progress, system + ' Brug billedet som inspiration. ' + task, photo)
+        : await ask(progress, [{ role: 'system', content: system }, { role: 'user', content: task }]);
       const found = reply.match(/<!doctype html[\s\S]*<\/html>|<html[\s\S]*<\/html>/i);
       if (!found) throw new Error('AI’en lavede ikke en færdig fil. Prøv en mindre idé.');
-      code = found[0]; wait.remove(); preview();
+      code = found[0]; wait.remove(); preview(); clearPhoto();
     } else {
-      const media = await (mode === 'image' ? puter.ai.txt2img(t, { model: 'gpt-image-2.6-flare', quality: 'medium' }) : puter.ai.txt2vid(t));
+      let media;
+      const best = { model: 'gpt-image-2.6-flare', quality: 'medium' };
+      if (photo) {
+        const cartoon = await puter.ai.txt2img('Lav billedet om til en venlig tegnefilmstegning til børn. Alle er fuldt påklædte. Scene: ' + $('scene').value, { ...best, input_image: photo });
+        media = mode === 'image' ? cartoon : await puter.ai.txt2vid('Rolig, venlig tegnefilmsbevægelse til børn: et smil og et vink. Alle er fuldt påklædte.',
+          { model: 'seedance-2-0-mini', seconds: 5, size: '480p', generate_audio: false, input_reference: cartoon.src });
+        clearPhoto();
+      } else media = await (mode === 'image' ? puter.ai.txt2img(t, best) : puter.ai.txt2vid(t));
       if (mode === 'video') { media.controls = true; media.playsInline = true; }
       wait.replaceWith(media);
     }
