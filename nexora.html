@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NEXORA.ai</title>
+<meta name="description" content="NEXORA.ai: AI-chat, billeder, video, hjemmesider, apps og spil. Ejer: Noah Sole.">
+<script src="https://js.puter.com/v2/"></script>
+<style>
+:root{color-scheme:light dark;--bg:#f7f9fc;--fg:#14213d;--card:#fff;--a:#2746d8}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1528;--fg:#eef1fa;--card:#1a2442;--a:#4a68f0}}
+*{box-sizing:border-box}[hidden]{display:none!important}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+main{max-width:760px;height:100%;margin:auto;display:flex;flex-direction:column;padding:12px 12px max(8px,env(safe-area-inset-bottom))}
+header,nav,.row{display:flex;gap:6px;align-items:center}header{justify-content:space-between}
+nav{padding:8px 0;overflow-x:auto;flex:none}
+button,a.btn,select{font:inherit;border:0;border-radius:12px;padding:10px 14px;background:var(--a);color:#fff;text-decoration:none;flex:none}
+nav button{background:var(--card);color:var(--fg)}nav button[aria-current]{background:var(--a);color:#fff}button:disabled{opacity:.5}
+#out{flex:1;overflow-y:auto}#out p{white-space:pre-wrap;overflow-wrap:anywhere}.me{background:var(--card);padding:10px;border-radius:12px;margin-left:12%}
+#out img,#out video{max-width:100%;border-radius:12px}iframe{width:100%;height:60vh;border:1px solid #8893ad;border-radius:12px;background:#fff}
+textarea,input{font:inherit;width:100%;min-width:0;padding:10px;border-radius:12px;border:1px solid #8893ad;background:var(--card);color:var(--fg)}
+footer{text-align:center;font-size:13px;opacity:.75;padding-top:6px}
+</style>
+</head>
+<body>
+<main>
+<header><strong>NEXORA.ai</strong><span class="row"><button id="login">Log ind</button><button id="new">Ny</button></span></header>
+<nav><button data-m="chat">Chat</button><button data-m="build">Byg</button><button data-m="image">Billede</button><button data-m="video">Video</button><button data-m="more">Mere</button></nav>
+<div id="out" aria-live="polite"></div>
+<div id="more" style="flex:1;overflow-y:auto" hidden>
+<h3>Indstillinger</h3>
+<p>Svarsprog <select id="lang"><option>dansk</option><option>engelsk</option><option>norsk</option><option>svensk</option><option>tysk</option><option>fransk</option><option>spansk</option></select></p>
+<p>NEXORA må huske dette om mig (tomt = intet):</p><textarea id="mem" rows="3"></textarea>
+<h3>Gemte prompts</h3><div class="row"><input id="prompt" placeholder="Skriv en prompt"><button id="save">Gem</button></div><div id="list"></div>
+<h3>Priser</h3><p>Pro 99 kr./md. og Premium 155 kr./md. kan ikke købes endnu.</p>
+<p><small>Dine beskeder og idéer sendes til Puter, som leverer AI’en. Skriv ikke private oplysninger.</small></p>
+</div>
+<form id="form" class="row"><textarea id="text" rows="2" aria-label="Besked"></textarea><button id="send">Send</button></form>
+<footer>Ejer: Noah Sole</footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch { return d; } };
+const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const hints = { chat: 'Spørg om hvad som helst', build: 'Hvilken hjemmeside, app eller spil? Fx: et slangespil med knapper', image: 'Beskriv billedet', video: 'Beskriv en kort video' };
+let mode = 'chat', chat = load('chat', []), prompts = load('prompts', []), code = '', busy = false;
+
+function add(tag, text, cls) {
+  const e = document.createElement(tag); e.textContent = text || ''; if (cls) e.className = cls;
+  $('out').append(e); $('out').scrollTop = $('out').scrollHeight; return e;
+}
+function setMode(m) {
+  if (busy) return;
+  mode = m;
+  document.querySelectorAll('nav button').forEach(b => b.dataset.m === m ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  $('more').hidden = m !== 'more'; $('out').hidden = $('form').hidden = m === 'more';
+  if (m === 'more') return;
+  $('text').placeholder = hints[m]; $('out').textContent = '';
+  if (m === 'chat') { chat.forEach(x => add('p', x.content, x.role === 'user' ? 'me' : '')); if (!chat.length) add('h2', 'Hvad skal vi skabe i dag?'); }
+  else if (m === 'build') { add('p', 'Byg hjemmesider, apps og spil. Skriv en ny besked bagefter for at rette det.'); if (code) preview(); }
+  else add('p', m === 'video' ? 'Video kan tage flere minutter og bruger meget af din gratis kvote.' : 'Lav et billede med AI.');
+}
+function preview() {
+  const f = add('iframe'); f.setAttribute('sandbox', 'allow-scripts'); f.title = 'Forhåndsvisning'; f.srcdoc = code;
+  const a = add('a', 'Hent filen', 'btn'); a.download = 'mit-projekt.html'; a.href = URL.createObjectURL(new Blob([code], { type: 'text/html' }));
+}
+async function ask(messages) {
+  const r = await puter.ai.chat(messages);
+  const c = r.message.content;
+  return typeof c === 'string' ? c : c.map(x => x.text || '').join('');
+}
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const t = $('text').value.trim();
+  if (!t || busy) return;
+  if (!window.puter) { add('p', 'AI’en kunne ikke indlæses. Tjek internettet, og opdater siden.'); return; }
+  busy = true; $('send').disabled = true;
+  let wait;
+  try {
+    if (!puter.auth.isSignedIn()) await puter.auth.signIn();
+    add('p', t, 'me'); wait = add('p', 'Arbejder…');
+    const rules = 'Du er NEXORA. Alt indhold skal være passende for børn. Svar på ' + $('lang').value + '. ' + ($('mem').value ? 'Husk om brugeren: ' + $('mem').value : '');
+    if (mode === 'chat') {
+      const next = [...chat.slice(-12), { role: 'user', content: t }];
+      const reply = await ask([{ role: 'system', content: rules }, ...next]);
+      chat = [...next, { role: 'assistant', content: reply }]; store('chat', chat.slice(-30)); wait.textContent = reply;
+    } else if (mode === 'build') {
+      const reply = await ask([{ role: 'system', content: rules + ' Svar KUN med én komplet HTML-fil med CSS og JavaScript indbygget. Den skal virke på mobil med touch.' },
+        { role: 'user', content: code ? 'Ret denne fil: ' + t + '\n\n' + code : t }]);
+      const found = reply.match(/<!doctype html[\s\S]*<\/html>|<html[\s\S]*<\/html>/i);
+      if (!found) throw new Error('AI’en lavede ikke en færdig fil. Prøv en mindre idé.');
+      code = found[0]; wait.remove(); preview();
+    } else {
+      const media = await (mode === 'image' ? puter.ai.txt2img(t, { model: 'gpt-image-2.6-flare', quality: 'medium' }) : puter.ai.txt2vid(t));
+      if (mode === 'video') { media.controls = true; media.playsInline = true; }
+      wait.replaceWith(media);
+    }
+    $('text').value = '';
+  } catch (err) {
+    (wait || add('p')).textContent = 'Det lykkedes ikke: ' + (err?.error?.message || err?.message || err?.msg || 'log ind, og prøv igen. Din gratis kvote kan være brugt op.');
+  }
+  busy = false; $('send').disabled = false;
+};
+function draw() {
+  store('prompts', prompts); $('list').textContent = '';
+  prompts.forEach((p, i) => {
+    const d = document.createElement('p'), use = document.createElement('button'), del = document.createElement('button');
+    use.textContent = p; use.onclick = () => { setMode('chat'); $('text').value = p; };
+    del.textContent = 'Slet'; del.onclick = () => { prompts.splice(i, 1); draw(); };
+    d.append(use, ' ', del); $('list').append(d);
+  });
+}
+$('save').onclick = () => { const p = $('prompt').value.trim(); if (p) { prompts.push(p); $('prompt').value = ''; draw(); } };
+const s = load('settings', {}); $('lang').value = s.lang || 'dansk'; $('mem').value = s.mem || '';
+$('more').oninput = () => store('settings', { lang: $('lang').value, mem: $('mem').value });
+$('login').onclick = () => window.puter && puter.auth.signIn().catch(() => {});
+$('new').onclick = () => { if (busy) return; if (mode === 'build') code = ''; else if (mode === 'chat') { chat = []; store('chat', chat); } setMode(mode === 'more' ? 'chat' : mode); };
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => setMode(b.dataset.m));
+draw(); setMode('chat');
+</script>
+</body>
+</html>
