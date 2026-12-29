@@ -14,7 +14,7 @@ body{background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
 main{max-width:760px;height:100%;margin:auto;display:flex;flex-direction:column;padding:12px 12px max(8px,env(safe-area-inset-bottom))}
 header,nav,.row{display:flex;gap:6px;align-items:center}header{justify-content:space-between}
 nav{padding:8px 0;overflow-x:auto;flex:none}
-button,a.btn,select{font:inherit;border:0;border-radius:12px;padding:10px 14px;background:var(--a);color:#fff;text-decoration:none;flex:none}
+button,.btn,select{font:inherit;border:0;border-radius:12px;padding:10px 14px;background:var(--a);color:#fff;text-decoration:none;flex:none}
 nav button{background:var(--card);color:var(--fg)}nav button[aria-current]{background:var(--a);color:#fff}button:disabled{opacity:.5}
 #out{flex:1;overflow-y:auto}#out p{white-space:pre-wrap;overflow-wrap:anywhere}.me{background:var(--card);padding:10px;border-radius:12px;margin-left:12%}
 #out img,#out video{max-width:100%;border-radius:12px}iframe{width:100%;height:60vh;border:1px solid #8893ad;border-radius:12px;background:#fff}
@@ -35,7 +35,7 @@ footer{text-align:center;font-size:13px;opacity:.75;padding-top:6px}
 <h3>Priser</h3><p>Pro 99 kr./md. og Premium 155 kr./md. kan ikke købes endnu.</p>
 <p><small>Dine beskeder og idéer sendes til Puter, som leverer AI’en. Skriv ikke private oplysninger.</small></p>
 </div>
-<form id="form" class="row"><textarea id="text" rows="2" aria-label="Besked"></textarea><button id="send">Send</button></form>
+<form id="form" class="row"><label class="btn" id="pick" aria-label="Send billede">📷<input id="file" type="file" accept="image/*" hidden></label><textarea id="text" rows="2" aria-label="Besked"></textarea><button id="send">Send</button></form>
 <footer>Ejer: Noah Sole</footer>
 </main>
 <script>
@@ -51,7 +51,7 @@ function add(tag, text, cls) {
 }
 function setMode(m) {
   if (busy) return;
-  mode = m;
+  mode = m; $('pick').hidden = m !== 'chat'; clearPhoto();
   document.querySelectorAll('nav button').forEach(b => b.dataset.m === m ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   $('more').hidden = m !== 'more'; $('out').hidden = $('form').hidden = m === 'more';
   if (m === 'more') return;
@@ -64,11 +64,26 @@ function preview() {
   const f = add('iframe'); f.setAttribute('sandbox', 'allow-scripts'); f.title = 'Forhåndsvisning'; f.srcdoc = code;
   const a = add('a', 'Hent filen', 'btn'); a.download = 'mit-projekt.html'; a.href = URL.createObjectURL(new Blob([code], { type: 'text/html' }));
 }
-async function ask(messages) {
-  const r = await puter.ai.chat(messages);
-  const c = r.message.content;
-  return typeof c === 'string' ? c : c.map(x => x.text || '').join('');
+async function ask(onText, ...args) {
+  let all = '';
+  for await (const part of await puter.ai.chat(...args, { stream: true })) {
+    if (part?.type === 'error') throw new Error(part.message);
+    if (part?.text) { all += part.text; onText(all); }
+  }
+  if (!all) throw new Error('AI’en gav intet svar. Prøv igen.');
+  return all;
 }
+let photo = '';
+$('file').onchange = async () => {
+  const f = $('file').files[0]; if (!f) return;
+  try {
+    const img = await createImageBitmap(f), k = Math.min(1, 1024 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas'); c.width = img.width * k; c.height = img.height * k;
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    photo = c.toDataURL('image/jpeg', 0.85); $('pick').firstChild.textContent = '✅';
+  } catch { add('p', 'Billedet kunne ikke åbnes. Prøv et andet.'); }
+};
+function clearPhoto() { photo = ''; $('file').value = ''; $('pick').firstChild.textContent = '📷'; }
 $('form').onsubmit = async e => {
   e.preventDefault();
   const t = $('text').value.trim();
@@ -82,10 +97,16 @@ $('form').onsubmit = async e => {
     const rules = 'Du er NEXORA. Alt indhold skal være passende for børn. Svar på ' + $('lang').value + '. ' + ($('mem').value ? 'Husk om brugeren: ' + $('mem').value : '');
     if (mode === 'chat') {
       const next = [...chat.slice(-12), { role: 'user', content: t }];
-      const reply = await ask([{ role: 'system', content: rules }, ...next]);
+      const show = x => { wait.textContent = x; $('out').scrollTop = $('out').scrollHeight; };
+      let reply;
+      if (photo) {
+        const pic = add('img'); pic.src = photo; $('out').append(wait);
+        reply = await ask(show, rules + ' Spørgsmål om billedet: ' + t, photo);
+        clearPhoto();
+      } else reply = await ask(show, [{ role: 'system', content: rules }, ...next]);
       chat = [...next, { role: 'assistant', content: reply }]; store('chat', chat.slice(-30)); wait.textContent = reply;
     } else if (mode === 'build') {
-      const reply = await ask([{ role: 'system', content: rules + ' Svar KUN med én komplet HTML-fil med CSS og JavaScript indbygget. Den skal virke på mobil med touch.' },
+      const reply = await ask(x => { wait.textContent = 'Skitserer og bygger… ' + x.length + ' tegn'; }, [{ role: 'system', content: rules + ' Svar KUN med én komplet HTML-fil med CSS og JavaScript indbygget. Den skal virke på mobil med touch.' },
         { role: 'user', content: code ? 'Ret denne fil: ' + t + '\n\n' + code : t }]);
       const found = reply.match(/<!doctype html[\s\S]*<\/html>|<html[\s\S]*<\/html>/i);
       if (!found) throw new Error('AI’en lavede ikke en færdig fil. Prøv en mindre idé.');
